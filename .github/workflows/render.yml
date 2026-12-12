@@ -1,0 +1,68 @@
+name: Render Blender + Remotion 22s Reel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Blender, Xvfb & FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender xvfb ffmpeg
+
+      - name: Render 5 3D Props in Headless Blender
+        run: |
+          mkdir -p public/assets
+          xvfb-run -a blender -b -P scripts/blender_props.py
+          ls -lh public/assets
+
+      - name: Prepare Audio Beat & Foley SFX
+        run: |
+          mkdir -p public/audio out/squint
+          ffmpeg -y -i public/sfx-raw/whoosh.ogg -c:a libmp3lame -q:a 4 public/audio/whoosh.mp3
+          ffmpeg -y -i public/sfx-raw/pop.ogg -c:a libmp3lame -q:a 4 public/audio/pop.mp3
+          ffmpeg -y -i public/sfx-raw/impact.ogg -c:a libmp3lame -q:a 4 public/audio/boom.mp3
+          ffmpeg -y -i public/sfx-raw/click.ogg -c:a libmp3lame -q:a 4 public/audio/scratch.mp3
+          curl -fsSL "https://assets.mixkit.co/music/1168/1168.mp3" -o public/audio/beat.mp3 || \
+          curl -fsSL "https://assets.mixkit.co/music/130/130.mp3" -o public/audio/beat.mp3
+
+      - name: Install npm dependencies
+        run: npm install
+
+      - name: Render 9:16 Reel (1080x1920 @ 30fps) & normalize -14 LUFS
+        run: |
+          npm run render
+          ffmpeg -y -i out/video.mp4 -c:v copy -af "loudnorm=I=-14:TP=-1.0:LRA=9" -c:a aac -b:a 320k -movflags +faststart out/video-norm.mp4
+          mv out/video-norm.mp4 out/video.mp4
+
+      - name: Generate 4x3 Squint-Test Board
+        run: |
+          for i in $(seq 0 11); do
+            f=$((i * 58))
+            npx remotion still src/index.ts VitalityReel "out/squint/f_${i}.png" --frame=$f
+          done
+          ffmpeg -y -i "out/squint/f_%d.png" -filter_complex "scale=360:-1,tile=4x3:padding=8:margin=8:color=0x0B0B0B" out/squint_test_board.png
+
+      - name: Upload Final 9:16 Reel & Squint Test
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitality-reel-22s-output
+          path: |
+            out/video.mp4
+            out/squint_test_board.png
+          retention-days: 1
